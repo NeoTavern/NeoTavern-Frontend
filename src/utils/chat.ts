@@ -167,6 +167,13 @@ function isHtmlBlock(text: string): boolean {
 
 // --- Markdown & Formatting ---
 
+/** Per-call options the shared renderer reads; set by `formatText` around its synchronous parse. */
+let renderState: { ignoredMedia: string[]; streaming: boolean } = { ignoredMedia: [], streaming: false };
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 const marked = new Marked({
   async: false,
   gfm: true,
@@ -188,12 +195,31 @@ const renderer = {
         console.warn(`Failed to highlight code for language: ${lang}`);
       }
     }
+    // Auto-detection runs every grammar over the block, so it waits until the message stops streaming.
+    if (renderState.streaming) {
+      return `<pre><code class="hljs">${escapeHtml(text)}</code></pre>`;
+    }
     try {
       const highlighted = hljs.highlightAuto(text);
       return `<pre><code class="hljs">${highlighted.value}</code></pre>`;
     } catch {
       return `<pre><code>${text}</code></pre>`;
     }
+  },
+  image({ href, title, text }: { href: string; title?: string | null; text: string }): string {
+    if (!href) return text;
+
+    const sanitizer = getSanitizer();
+    const sanitizedHref = sanitizer.sanitize(href) as string;
+    const isIgnored = renderState.ignoredMedia.includes(sanitizedHref);
+
+    const sanitizedTitle = title ? (sanitizer.sanitize(title) as string) : '';
+    const sanitizedText = sanitizer.sanitize(text) as string;
+    const ignoredClass = isIgnored ? 'is-ignored' : '';
+
+    return `<img src="${sanitizedHref}" alt="${sanitizedText}" title="${
+      sanitizedTitle || sanitizedText
+    }" class="message-content-image ${ignoredClass}">`;
   },
 };
 
@@ -263,6 +289,8 @@ const PLACEHOLDER_TAG = 'x-style-placeholder';
 export type ChatFormattingOptions = {
   regexScripts?: RegexScript[];
   regexContext?: RegexApplicationContext;
+  /** The text is still being streamed in: skip work that only pays off once it is complete. */
+  streaming?: boolean;
 };
 
 // Helper to handle DOMPurify in both Browser and Test (Node/JSDOM) environments
@@ -295,28 +323,16 @@ export function formatText(
 
   let rawHtml: string;
 
-  const customRenderer = new marked.Renderer();
-  Object.assign(customRenderer, renderer);
-
-  customRenderer.image = ({ href, title, text }) => {
-    if (!href) return text;
-
-    const sanitizedHref = getSanitizer().sanitize(href) as string;
-    const isIgnored = ignoredMedia.includes(sanitizedHref);
-
-    const sanitizedTitle = title ? (getSanitizer().sanitize(title) as string) : '';
-    const sanitizedText = getSanitizer().sanitize(text) as string;
-    const ignoredClass = isIgnored ? 'is-ignored' : '';
-
-    return `<img src="${sanitizedHref}" alt="${sanitizedText}" title="${
-      sanitizedTitle || sanitizedText
-    }" class="message-content-image ${ignoredClass}">`;
-  };
-
   if (isHtmlBlock(displayText)) {
     rawHtml = displayText;
   } else {
-    rawHtml = marked.parse(displayText, { renderer: customRenderer }) as string;
+    const previousState = renderState;
+    renderState = { ignoredMedia, streaming: options?.streaming ?? false };
+    try {
+      rawHtml = marked.parse(displayText) as string;
+    } finally {
+      renderState = previousState;
+    }
   }
 
   // Mask <style> tags to prevent DOMPurify from stripping them (e.g. due to @keyframes or other complex CSS)
@@ -367,15 +383,29 @@ export function getChatHistoryDepth(messages: ChatMessage[], index: number): num
 export function formatMessage(
   message: ChatMessage,
   forbidExternalMedia: boolean = false,
-  options?: { regexScripts?: RegexScript[]; depth?: number },
+  options?: { regexScripts?: RegexScript[]; depth?: number; text?: string; streaming?: boolean },
 ): string {
-  const textToFormat = message?.extra.display_text || message.mes;
+  const textToFormat = options?.text ?? getMessageDisplayText(message);
   const ignored = message.extra.ignored_media ?? [];
   const placement = message.is_system ? 'system' : message.is_user ? 'user' : 'assistant';
   return formatText(textToFormat, forbidExternalMedia, ignored, {
     regexScripts: options?.regexScripts,
     regexContext: { placement, depth: options?.depth },
+    streaming: options?.streaming,
   });
+}
+
+/** The text a message shows: its display override when set, otherwise its content. */
+export function getMessageDisplayText(message: ChatMessage): string {
+  return message.extra.display_text || message.mes;
+}
+
+/** True when a markdown regex script limits itself by depth, so rendering has to know each message's depth. */
+export function regexScriptsUseDepth(scripts: RegexScript[] | undefined): boolean {
+  return !!scripts?.some(
+    (script) =>
+      script.enabled && script.markdownOnly && (script.minDepth !== undefined || script.maxDepth !== undefined),
+  );
 }
 
 export function formatReasoning(message: ChatMessage, forbidExternalMedia: boolean = false): string {

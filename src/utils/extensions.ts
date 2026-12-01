@@ -170,6 +170,11 @@ export function createExtensionApi(extensionId: string): ExtensionAPI {
         if (!store.activeChat) throw new Error('No active chat.');
         return deepClone(store.activeChat.messages);
       },
+      getLength: () => {
+        const store = useChatStore();
+        if (!store.activeChat) throw new Error('No active chat.');
+        return store.activeChat.messages.length;
+      },
       getMessage: (index) => {
         const message = useChatStore().activeChat?.messages[index];
         return message && deepClone(message);

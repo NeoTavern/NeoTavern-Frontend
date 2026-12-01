@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { getConnectionProfileSamplerSettings } from '../../api/generation';
 import { useChatView } from '../../composables/useChatView';
 import { useStrictI18n } from '../../composables/useStrictI18n';
 import { useChatUiStore } from '../../stores/chat-ui.store';
@@ -15,6 +16,11 @@ const { visibleMessages, hasMoreMessages, loadMoreMessages, messagesContainer } 
 
 // Dummy log to avoid unused variable warning
 console.debug(messagesContainer);
+
+// One read shared by every message, so a sampler change re-renders messages only when the scripts change.
+const regexScripts = computed(
+  () => getConnectionProfileSamplerSettings(chatStore.activeChat?.metadata.connection_profile).regex_scripts,
+);
 
 interface GroupedMessageItem {
   message: ChatMessageType;
@@ -110,6 +116,7 @@ const displayMessages = computed<GroupedMessageItem[]>(() => {
       :message="item.message"
       :index="item.index"
       :tool-steps="item.toolSteps"
+      :regex-scripts="regexScripts"
     />
     <div
       v-show="chatStore.isGenerating"

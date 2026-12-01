@@ -221,7 +221,7 @@ class RoadwayManager {
       settings.autoMode &&
       relevantModes.includes(context.mode)
     ) {
-      const index = this.api.chat.getHistory().length - 1;
+      const index = this.api.chat.getLength() - 1;
       this.generateChoicesForMessage(result.message, index);
     }
   }
@@ -339,7 +339,7 @@ export function activate(api: RoadwayExtensionAPI) {
   const onGenerationRequested = async (payload: { mode: GenerationMode }) => {
     if (![GenerationMode.ADD_SWIPE, GenerationMode.REGENERATE].includes(payload.mode)) return;
 
-    const lastMessageIndex = api.chat.getHistory().length - 1;
+    const lastMessageIndex = api.chat.getLength() - 1;
     await manager.dismissChoicesForMessage(lastMessageIndex);
   };
   const onMessageUpdated = (index: number) => {

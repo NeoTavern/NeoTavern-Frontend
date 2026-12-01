@@ -58,6 +58,7 @@ export function fakeDataApi(
     },
     chat: {
       getHistory: () => history,
+      getLength: () => history.length,
       getMessage: (index: number) => history[index],
       getChatInfo: () => (options.chatOpen === false ? null : ({ file_id: 'chat' } as ChatInfo)),
       updateMessage: vi.fn(async (index: number, content: string) => {

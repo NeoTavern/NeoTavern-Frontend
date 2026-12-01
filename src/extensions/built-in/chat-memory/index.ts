@@ -237,8 +237,7 @@ export function activate(api: ExtensionAPI<ExtensionSettings, ChatMemoryMetadata
   });
 
   api.events.on('message:created', (message: ChatMessage) => {
-    const history = api.chat.getHistory();
-    const messageIndex = history.length - 1;
+    const messageIndex = api.chat.getLength() - 1;
 
     const el = document.querySelector(`.message[data-message-index="${messageIndex}"]`);
     if (el) processMessageElement(el as HTMLElement, message);

@@ -122,7 +122,7 @@ const suggestions = computed<Suggestion[]>(() => {
     }));
   }
   if (current.char === '#') {
-    const length = props.api.chat.getChatInfo() ? props.api.chat.getHistory().length : 0;
+    const length = props.api.chat.getChatInfo() ? props.api.chat.getLength() : 0;
     return suggestMessages(current.query, length).map((ref) => toSuggestion(ref, ref.label));
   }
   const sources: AtSources = {

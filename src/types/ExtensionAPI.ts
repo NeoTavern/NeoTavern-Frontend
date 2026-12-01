@@ -420,6 +420,8 @@ export interface ExtensionAPI<
       options?: { triggerGeneration?: boolean; generationId?: string },
     ) => Promise<void>;
     getHistory: () => TypedChatMessage<TMessageExtra>[];
+    /** Returns the number of messages without copying the history. */
+    getLength: () => number;
     /** Returns a copy of one message without copying the whole history. */
     getMessage: (index: number) => TypedChatMessage<TMessageExtra> | undefined;
     getChatExtensionData: (key: string) => unknown;

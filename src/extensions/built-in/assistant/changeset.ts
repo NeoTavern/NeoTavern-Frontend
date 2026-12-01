@@ -43,7 +43,10 @@ export type StageInput = Pick<
 
 export type ChangesetAPI = {
   character: Pick<ExtensionAPI['character'], 'get' | 'update' | 'create' | 'delete'>;
-  chat: Pick<ExtensionAPI['chat'], 'getHistory' | 'getMessage' | 'updateMessage' | 'insertMessage' | 'deleteMessage'>;
+  chat: Pick<
+    ExtensionAPI['chat'],
+    'getHistory' | 'getLength' | 'getMessage' | 'updateMessage' | 'insertMessage' | 'deleteMessage'
+  >;
   worldInfo: Pick<
     ExtensionAPI['worldInfo'],
     'getAllBookNames' | 'getBook' | 'createBook' | 'deleteBook' | 'createEntry' | 'updateEntry' | 'deleteEntry'
@@ -443,7 +446,7 @@ export class Changeset {
     const target = change.target;
     switch (target.kind) {
       case 'message-insert':
-        return target.index <= api.chat.getHistory().length;
+        return target.index <= api.chat.getLength();
       case 'message-delete':
         return sameMessage(api.chat.getMessage(target.index), change.message!);
       case 'lorebook': {

@@ -17,6 +17,20 @@ describe('Chat Utils', () => {
   });
 
   describe('formatText', () => {
+    test('shows a streaming code block without a language as escaped text', () => {
+      const html = formatText('```\n<b>bold</b> & more\n```', false, [], { streaming: true });
+
+      expect(html).toContain('&lt;b&gt;bold&lt;/b&gt; &amp; more');
+      expect(html).not.toContain('<b>');
+    });
+
+    test('marks only the ignored inline image', () => {
+      const html = formatText('![a](https://a.test/a.png) ![b](https://b.test/b.png)', false, ['https://b.test/b.png']);
+
+      expect(html).toMatch(/src="https:\/\/a\.test\/a\.png"[^>]*class="message-content-image"/);
+      expect(html).toMatch(/src="https:\/\/b\.test\/b\.png"[^>]*class="message-content-image is-ignored"/);
+    });
+
     test('migrates FF5 display scripts through sanitization and style scoping without mutating stored text', () => {
       const source = [
         'Alice ↔ Bob | BOND: +4 | SPARKS: 3 | GRUDGE: 1',

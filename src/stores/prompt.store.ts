@@ -1,7 +1,11 @@
 import localforage from 'localforage';
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import type { ExtensionPrompt, ItemizedPrompt } from '../types';
+
+function itemizedPromptKey(messageIndex: number, swipeId: number): string {
+  return `${messageIndex}:${swipeId}`;
+}
 
 const promptStorage = localforage.createInstance({ name: 'NeoTavern_Prompts' });
 const userTypingStorage = localforage.createInstance({ name: 'NeoTavern_UserTyping' });
@@ -82,8 +86,18 @@ export const usePromptStore = defineStore('prompt', () => {
     }
   }
 
+  // Every rendered message looks itself up here, so the lookup is a map instead of a scan of all prompts.
+  const itemizedPromptsByKey = computed(() => {
+    const byKey = new Map<string, ItemizedPrompt>();
+    for (const prompt of itemizedPrompts.value) {
+      const key = itemizedPromptKey(prompt.messageIndex, prompt.swipeId ?? 0);
+      if (!byKey.has(key)) byKey.set(key, prompt);
+    }
+    return byKey;
+  });
+
   function getItemizedPrompt(messageIndex: number, swipeId: number = 0): ItemizedPrompt | undefined {
-    return itemizedPrompts.value.find((p) => p.messageIndex === messageIndex && (p.swipeId ?? 0) === swipeId);
+    return itemizedPromptsByKey.value.get(itemizedPromptKey(messageIndex, swipeId));
   }
 
   function clearItemizedPrompt(messageIndex: number, swipeId: number = 0) {

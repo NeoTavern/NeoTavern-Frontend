@@ -41,7 +41,7 @@ export function openQuickEditPopover(
 }
 
 export function createMessageTarget(api: ExtensionAPI<AssistantSettings>, index: number): QuickEditTarget | null {
-  const message = api.chat.getHistory()[index];
+  const message = api.chat.getMessage(index);
   if (!message) return null;
   return {
     identifier: 'chat.message',
@@ -57,7 +57,7 @@ export function createInputTarget(api: ExtensionAPI<AssistantSettings>): QuickEd
     identifier: 'chat.input',
     label: api.i18n.t('extensionsBuiltin.assistant.quickEdit.inputLabel'),
     text: api.chat.getChatInput()?.value ?? '',
-    context: { kind: 'chat', beforeIndex: api.chat.getHistory().length },
+    context: { kind: 'chat', beforeIndex: api.chat.getLength() },
     apply: (text) => api.chat.setChatInput(text),
   };
 }

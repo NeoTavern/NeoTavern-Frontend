@@ -8,6 +8,8 @@ import { StringHash } from '../utils/commons';
 
 export class TokenCacheHelper {
   private static readonly cacheStorage = localforage.createInstance({ name: 'SillyTavern_TokenCache' });
+  // A prompt build counts every history message; this keeps repeat counts off IndexedDB.
+  private static readonly memoryCache = new Map<string, number>();
 
   static key(tokenizerType: TokenizerType, text: string): string {
     return `${tokenizerType}:${StringHash.get(text)}`;
@@ -15,12 +17,17 @@ export class TokenCacheHelper {
 
   static async get(tokenizerType: TokenizerType, text: string): Promise<number | null> {
     const key = this.key(tokenizerType, text);
+    const remembered = this.memoryCache.get(key);
+    if (remembered !== undefined) return remembered;
+
     const value = await this.cacheStorage.getItem<number>(key);
+    if (typeof value === 'number') this.memoryCache.set(key, value);
     return value ?? null;
   }
 
   static async set(tokenizerType: TokenizerType, text: string, tokenCount: number): Promise<void> {
     const key = this.key(tokenizerType, text);
+    this.memoryCache.set(key, tokenCount);
     await this.cacheStorage.setItem<number>(key, tokenCount);
   }
 }

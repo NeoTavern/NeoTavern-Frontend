@@ -78,13 +78,18 @@ export interface ResolvedConnectionProfileSettings {
 }
 
 export function resolveConnectionProfileSamplerSettings(profile?: string): SamplerSettings {
+  return cloneDeep(getConnectionProfileSamplerSettings(profile));
+}
+
+/** The stored sampler settings a connection profile uses, not copied: read it, never change it. */
+export function getConnectionProfileSamplerSettings(profile?: string): Readonly<SamplerSettings> {
   const settingsStore = useSettingsStore();
   const apiStore = useApiStore();
   const profileSettings = profile ? apiStore.connectionProfiles.find((p) => p.id === profile) : undefined;
   const presetName = profileSettings?.sampler;
   const preset = presetName ? apiStore.presets.find((item) => item.name === presetName) : undefined;
 
-  return cloneDeep(preset?.preset ?? settingsStore.settings.api.samplers);
+  return preset?.preset ?? settingsStore.settings.api.samplers;
 }
 
 /**

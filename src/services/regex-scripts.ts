@@ -157,6 +157,19 @@ export function runRegexScript(script: RegexScript, value: string): string {
   });
 }
 
+// Scripts run once per message on every render and prompt build. Stored scripts are replaced, not edited in
+// place, so a script object's normalized form stays valid for as long as the object lives.
+const normalizedScriptCache = new WeakMap<RegexScript, RegexScript>();
+
+function getNormalizedScript(script: RegexScript): RegexScript {
+  let normalized = normalizedScriptCache.get(script);
+  if (!normalized) {
+    normalized = normalizeRegexScript(script);
+    normalizedScriptCache.set(script, normalized);
+  }
+  return normalized;
+}
+
 export function applyRegexScripts(
   value: string,
   scripts: RegexScript[] | undefined,
@@ -165,7 +178,7 @@ export function applyRegexScripts(
 ): string {
   if (!scripts || scripts.length === 0) return value;
 
-  const normalizedScripts = scripts.map((script) => normalizeRegexScript(script));
+  const normalizedScripts = scripts.map(getNormalizedScript);
   return normalizedScripts.reduce((result, script) => {
     const selected = pass === 'prompt' ? script.promptOnly : script.markdownOnly;
     if (

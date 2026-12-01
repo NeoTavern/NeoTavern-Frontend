@@ -203,7 +203,7 @@ class PhoneManager {
   }
 
   public getDefaultMessageIndex(): number {
-    return Math.max(0, this.api.chat.getHistory().length - 1);
+    return Math.max(0, this.api.chat.getLength() - 1);
   }
 
   private async buildPrompt(

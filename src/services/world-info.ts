@@ -211,6 +211,18 @@ interface ScoredEntry {
   score: number;
 }
 
+/** Text an entry's keys are matched against, with its lowercase form made once on first use. */
+class ScanText {
+  #lower: string | undefined;
+
+  constructor(readonly text: string) {}
+
+  get lower(): string {
+    this.#lower ??= this.text.toLowerCase();
+    return this.#lower;
+  }
+}
+
 class WorldInfoBuffer {
   #depthBuffer: string[] = [];
   #recurseBuffer: string[] = [];
@@ -227,21 +239,54 @@ class WorldInfoBuffer {
     this.#initDepthBuffer(chat);
   }
 
+  // Entries with the same depth and match options scan the same text, so it is built once per scan pass.
+  #scanTexts = new Map<string, ScanText>();
+  // Compiled key regexes; null marks a key that is not a valid regex.
+  #regexes = new Map<string, RegExp | null>();
+
   #initDepthBuffer(chat: ChatMessage[]) {
     this.#depthBuffer = chat
+      .slice(-MAX_SCAN_DEPTH)
       .map((msg) => msg.mes)
-      .reverse()
-      .slice(0, MAX_SCAN_DEPTH);
+      .reverse();
   }
 
-  #transformString(str: string, entry: WorldInfoEntry): string {
-    const caseSensitive = entry.caseSensitive ?? this.#settings.caseSensitive;
-    return caseSensitive ? str : str.toLowerCase();
+  #isCaseSensitive(entry: WorldInfoEntry): boolean {
+    return entry.caseSensitive ?? this.#settings.caseSensitive;
   }
 
-  get(entry: WorldInfoEntry, scanState: ScanState): string {
+  #getRegex(key: string, pattern: string, flags: string): RegExp | null {
+    let regex = this.#regexes.get(key);
+    if (regex === undefined) {
+      try {
+        regex = new RegExp(pattern, flags);
+      } catch (e) {
+        console.warn(`Invalid regex in World Info entry: ${key}`, e);
+        regex = null;
+      }
+      this.#regexes.set(key, regex);
+    }
+    // A cached global or sticky regex keeps its position between calls.
+    if (regex) regex.lastIndex = 0;
+    return regex;
+  }
+
+  get(entry: WorldInfoEntry, scanState: ScanState): ScanText {
     const entryScanDepth = entry.scanDepth ?? this.#settings.depth;
     const depth = entryScanDepth + this.#skew;
+    const includesRecursion = scanState !== ScanState.MIN_ACTIVATIONS;
+    const cacheKey = [
+      depth,
+      entry.matchCharacterDescription,
+      entry.matchCharacterPersonality,
+      entry.matchCharacterDepthPrompt,
+      entry.matchCreatorNotes,
+      entry.matchScenario,
+      entry.matchPersonaDescription,
+      includesRecursion,
+    ].join('|');
+    const cached = this.#scanTexts.get(cacheKey);
+    if (cached) return cached;
 
     let buffer = this.#depthBuffer.slice(0, depth).join('\n');
 
@@ -257,11 +302,13 @@ class WorldInfoBuffer {
     }
 
     // Min activations should not include the recursion buffer
-    if (this.#recurseBuffer.length > 0 && scanState !== ScanState.MIN_ACTIVATIONS) {
+    if (this.#recurseBuffer.length > 0 && includesRecursion) {
       buffer += `\n${this.#recurseBuffer.join('\n')}`;
     }
 
-    return buffer;
+    const scanText = new ScanText(buffer);
+    this.#scanTexts.set(cacheKey, scanText);
+    return scanText;
   }
 
   /**
@@ -269,33 +316,24 @@ class WorldInfoBuffer {
    * For regex, returns match length.
    * For string, returns needle length.
    */
-  getMatchScore(haystack: string, needle: string, entry: WorldInfoEntry): number {
+  getMatchScore(haystack: ScanText, needle: string, entry: WorldInfoEntry): number {
     const regexMatch = needle.match(/^\/(.+)\/([a-z]*)$/);
     if (regexMatch) {
-      try {
-        const pattern = regexMatch[1];
-        const flags = regexMatch[2];
-        const regex = new RegExp(pattern, flags);
-        const match = regex.exec(haystack);
-        if (match) {
-          // Use length of the full match as score
-          return match[0].length || 1;
-        }
-        return 0;
-      } catch (e) {
-        console.warn(`Invalid regex in World Info entry: ${needle}`, e);
-        return 0;
-      }
+      const regex = this.#getRegex(needle, regexMatch[1], regexMatch[2]);
+      const match = regex?.exec(haystack.text);
+      // Use length of the full match as score
+      return match ? match[0].length || 1 : 0;
     }
 
-    const transformedHaystack = this.#transformString(haystack, entry);
-    const transformedNeedle = this.#transformString(needle, entry);
+    const caseSensitive = this.#isCaseSensitive(entry);
+    const transformedHaystack = caseSensitive ? haystack.text : haystack.lower;
+    const transformedNeedle = caseSensitive ? needle : needle.toLowerCase();
     const matchWholeWords = entry.matchWholeWords ?? this.#settings.matchWholeWords;
 
     if (matchWholeWords) {
       const escapedNeedle = transformedNeedle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(`\\b${escapedNeedle}\\b`);
-      const match = regex.exec(transformedHaystack);
+      const regex = this.#getRegex(`\\b${escapedNeedle}\\b`, `\\b${escapedNeedle}\\b`, '');
+      const match = regex?.exec(transformedHaystack);
       return match ? match[0].length : 0;
     }
 
@@ -306,16 +344,18 @@ class WorldInfoBuffer {
     return 0;
   }
 
-  matchKeys(haystack: string, needle: string, entry: WorldInfoEntry): boolean {
+  matchKeys(haystack: ScanText, needle: string, entry: WorldInfoEntry): boolean {
     return this.getMatchScore(haystack, needle, entry) > 0;
   }
 
   addRecurse(message: string) {
     this.#recurseBuffer.push(message);
+    this.#scanTexts.clear();
   }
 
   addInject(message: string) {
     this.#injectBuffer.push(message);
+    this.#scanTexts.clear();
   }
 
   hasRecurse() {
@@ -554,7 +594,7 @@ export class WorldInfoProcessor {
         if (!entry.key || entry.key.length === 0) continue;
 
         const textToScan = buffer.get(entry, scanState);
-        if (!textToScan) continue;
+        if (!textToScan.text) continue;
 
         const useScoring = this.shouldUseScoring(entry);
         let entryScore = 0;

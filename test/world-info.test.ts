@@ -82,6 +82,54 @@ const mockChat: ChatMessage[] = [
 ];
 
 describe('WorldInfoProcessor', () => {
+  test('matches a global regex key for every entry that uses it', async () => {
+    const entries = [1, 2, 3].map((uid) => {
+      const entry = createDefaultEntry(uid);
+      entry.key = ['/hello/gi'];
+      entry.content = `entry ${uid}`;
+      return entry;
+    });
+    const processor = new WorldInfoProcessor({
+      chat: mockChat,
+      characters: [mockCharacter],
+      settings: { ...mockSettings, recursive: false },
+      books: [{ name: 'Test Book', entries }],
+      persona: mockPersona,
+      maxContext: 1000,
+      tokenizer: mockTokenizer,
+      generationId: 'test-world-info-global-regex',
+    });
+
+    const result = await processor.process();
+
+    expect(result.worldInfoBefore).toBe('entry 1\nentry 2\nentry 3');
+  });
+
+  test('scans content added by recursion after an earlier pass built the scan text', async () => {
+    const first = createDefaultEntry(1);
+    first.order = 1;
+    first.key = ['hello'];
+    first.content = 'The dragon wakes.';
+    const second = createDefaultEntry(2);
+    second.order = 2;
+    second.key = ['dragon'];
+    second.content = 'Dragons breathe fire.';
+    const processor = new WorldInfoProcessor({
+      chat: mockChat,
+      characters: [mockCharacter],
+      settings: mockSettings,
+      books: [{ name: 'Test Book', entries: [first, second] }],
+      persona: mockPersona,
+      maxContext: 1000,
+      tokenizer: mockTokenizer,
+      generationId: 'test-world-info-recursion-scan',
+    });
+
+    const result = await processor.process();
+
+    expect(result.worldInfoBefore).toBe('The dragon wakes.\nDragons breathe fire.');
+  });
+
   test('uses the prompt evaluation session and evaluates stateful content once', async () => {
     const entry = createDefaultEntry(1);
     entry.key = ['Hello'];
