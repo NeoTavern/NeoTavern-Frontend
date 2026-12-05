@@ -44,13 +44,21 @@ export const useCharacterUiStore = defineStore('character-ui', () => {
     return Array.from(tags).sort((a, b) => a.localeCompare(b));
   });
 
+  // The random order is drawn when a sort is chosen and then kept, so editing a character doesn't reshuffle the list.
+  let randomRanks = new Map<string, number>();
+  let randomRanksSortOrder = '';
   const displayableCharacters = computed<Character[]>(() => {
+    if (sortOrder.value !== randomRanksSortOrder) {
+      randomRanks = new Map();
+      randomRanksSortOrder = sortOrder.value;
+    }
     return filterAndSortCharacters(
       characterStore.characters,
       searchTerm.value,
       filterTags.value,
       sortOrder.value,
       tagStore.getCustomTagsForCharacter,
+      randomRanks,
     );
   });
 

@@ -35,4 +35,23 @@ describe('world info store deleteBook', () => {
 
     expect(order).toEqual(['save', 'delete']);
   });
+
+  it('saves every book edited within the debounce window, not only the last one', async () => {
+    const store = useWorldInfoStore();
+    const town = (await store.createBook('Town'))!;
+    const forest = (await store.createBook('Forest'))!;
+    await vi.runAllTimersAsync();
+    vi.mocked(api.saveWorldInfoBook).mockClear();
+
+    await store.createEntry(town);
+    await store.createEntry(forest);
+    await vi.runAllTimersAsync();
+
+    expect(
+      vi
+        .mocked(api.saveWorldInfoBook)
+        .mock.calls.map(([fileId]) => fileId)
+        .sort(),
+    ).toEqual([forest, town].sort());
+  });
 });

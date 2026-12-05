@@ -1,4 +1,5 @@
 import type { WorldInfoBook, WorldInfoEntry, WorldInfoHeader } from '../types';
+import { WorldInfoRole } from '../constants';
 import { getRequestHeaders } from '../utils/client';
 import { validateWorldInfoRole } from '../utils/world-info-role';
 
@@ -37,7 +38,11 @@ export async function fetchWorldInfoBook(filename: string): Promise<WorldInfoBoo
     ...bookData,
     entries: entriesArray.map((entry) => ({
       ...entry,
-      role: validateWorldInfoRole(entry.role ?? entry.extensions?.role, `World Info book ${filename}/${entry.uid}`),
+      // SillyTavern stores no role as null (its bundled books do) and reads it as system.
+      role: validateWorldInfoRole(
+        entry.role ?? entry.extensions?.role ?? WorldInfoRole.SYSTEM,
+        `World Info book ${filename}/${entry.uid}`,
+      ),
     })),
   };
 }

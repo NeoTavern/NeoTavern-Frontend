@@ -272,6 +272,7 @@ export interface MessageSchema {
       deleteEntryContent: string;
       importEmbeddedTitle: string;
       importEmbeddedContent: string;
+      importEmbeddedSkipped: string;
     };
     errors: {
       loadListFailed: string;

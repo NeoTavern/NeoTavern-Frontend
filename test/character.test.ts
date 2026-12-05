@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { type Character } from '../src/types';
-import { createCharacterFormData, getCharacterDifferences, withMappedDataFields } from '../src/utils/character';
+import {
+  createCharacterFormData,
+  filterAndSortCharacters,
+  getCharacterDifferences,
+  withMappedDataFields,
+} from '../src/utils/character';
 
 describe('createCharacterFormData', () => {
   it('sends each alternate greeting', () => {
@@ -148,5 +153,25 @@ describe('withMappedDataFields', () => {
 
   it('leaves unmapped fields alone', () => {
     expect(withMappedDataFields({ chat: 'branch.jsonl' })).toEqual({ chat: 'branch.jsonl' });
+  });
+});
+
+describe('filterAndSortCharacters random order', () => {
+  const make = (avatar: string, description = '') => ({ name: avatar, avatar, description }) as unknown as Character;
+  const sortRandom = (characters: Character[], ranks: Map<string, number>) =>
+    filterAndSortCharacters(characters, '', [], 'random:asc', () => [], ranks).map((c) => c.avatar);
+
+  it('keeps the order when a character is edited, and places new characters without reshuffling', () => {
+    const characters = Array.from({ length: 30 }, (_, i) => make(`c${i}.png`));
+    const ranks = new Map<string, number>();
+    const first = sortRandom(characters, ranks);
+
+    // Editing replaces the character object.
+    const edited = characters.map((c) => (c.avatar === 'c7.png' ? make('c7.png', 'edited') : c));
+    expect(sortRandom(edited, ranks)).toEqual(first);
+
+    const withNew = sortRandom([...edited, make('new.png')], ranks);
+    expect(withNew.filter((avatar) => avatar !== 'new.png')).toEqual(first);
+    expect(withNew).toContain('new.png');
   });
 });

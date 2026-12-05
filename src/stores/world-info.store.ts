@@ -1,4 +1,4 @@
-import { debounce } from 'lodash-es';
+import { debounce, type DebouncedFunc } from 'lodash-es';
 import { defineStore } from 'pinia';
 import { computed, nextTick, ref } from 'vue';
 import * as api from '../api/world-info';
@@ -111,22 +111,41 @@ export const useWorldInfoStore = defineStore('world-info', () => {
     }
   }
 
-  const saveBookDebounced = debounce(async (book?: WorldInfoBook, filename?: string) => {
-    if (book) {
-      try {
-        const cacheKey = filename ?? findCacheKeyForBook(book) ?? book.name;
-        await api.saveWorldInfoBook(cacheKey, book);
-        worldInfoCache.value[cacheKey] = JSON.parse(JSON.stringify(book));
-        await nextTick();
-        await eventEmitter.emit('world-info:book-updated', book);
-      } catch (error) {
-        console.error('Failed to save lorebook:', error);
-        toast.error(t('worldInfo.errors.saveFailed'));
-      }
-    } else {
-      settingsStore.saveSettingsDebounced();
+  async function saveBook(book: WorldInfoBook, cacheKey: string) {
+    try {
+      await api.saveWorldInfoBook(cacheKey, book);
+      worldInfoCache.value[cacheKey] = JSON.parse(JSON.stringify(book));
+      await nextTick();
+      await eventEmitter.emit('world-info:book-updated', book);
+    } catch (error) {
+      console.error('Failed to save lorebook:', error);
+      toast.error(t('worldInfo.errors.saveFailed'));
     }
-  }, DebounceTimeout.RELAXED);
+  }
+
+  // One debounce per book: a shared one would drop the save of a book edited just before another.
+  const pendingBookSaves = new Map<string, DebouncedFunc<(book: WorldInfoBook) => Promise<void>>>();
+  const saveBookDebounced = Object.assign(
+    (book?: WorldInfoBook, filename?: string) => {
+      if (!book) {
+        settingsStore.saveSettingsDebounced();
+        return;
+      }
+      const cacheKey = filename ?? findCacheKeyForBook(book) ?? book.name;
+      let save = pendingBookSaves.get(cacheKey);
+      if (!save) {
+        save = debounce((bookToSave: WorldInfoBook) => saveBook(bookToSave, cacheKey), DebounceTimeout.RELAXED);
+        pendingBookSaves.set(cacheKey, save);
+      }
+      save(book);
+    },
+    {
+      /** Writes every pending book save now. */
+      flush: async () => {
+        await Promise.all([...pendingBookSaves.values()].map((save) => save.flush()));
+      },
+    },
+  );
 
   async function updateEntry(book: WorldInfoBook, newEntryData: WorldInfoEntry) {
     const index = book.entries.findIndex((e) => e.uid === newEntryData.uid);

@@ -15,8 +15,7 @@ const searchTerm = ref('');
 const { isDeviceMobile } = useMobile();
 
 const filteredDefinitions = computed(() => {
-  let deepCopy = JSON.parse(JSON.stringify(settingsStore.definitions)) as SettingDefinition[];
-  deepCopy.filter((def) => {
+  const shown = settingsStore.definitions.filter((def) => {
     if (def.showOn === 'mobileDevice') {
       return isDeviceMobile.value;
     } else if (def.showOn === 'desktopDevice') {
@@ -25,10 +24,10 @@ const filteredDefinitions = computed(() => {
     return true;
   });
   if (!searchTerm.value.trim()) {
-    return deepCopy;
+    return shown;
   }
   const lowerCaseSearch = searchTerm.value.toLowerCase();
-  return deepCopy.filter(
+  return shown.filter(
     (def) =>
       t(def.label).toLowerCase().includes(lowerCaseSearch) ||
       (def.description && t(def.description).toLowerCase().includes(lowerCaseSearch)) ||

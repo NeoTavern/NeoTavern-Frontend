@@ -132,6 +132,8 @@ export function filterAndSortCharacters(
   filterTags: string[],
   sortOrder: string,
   getCustomTags: (avatar: string) => string[],
+  /** Random sort position per avatar. Missing ones are drawn and added, so kept ranks keep the order stable. */
+  randomRanks: Map<string, number>,
 ): Character[] {
   // 1. Filter
   const lowerSearchTerm = searchTerm.toLowerCase();
@@ -154,8 +156,21 @@ export function filterAndSortCharacters(
   const [sortKey, sortDir] = sortOrder.split(':') as ['name' | 'create_date' | 'fav' | 'random', 'asc' | 'desc'];
 
   if (sortKey === 'random') {
-    return [...filteredCharacters].sort(() => Math.random() - 0.5);
+    const rank = (char: Character) => {
+      let value = randomRanks.get(char.avatar);
+      if (value === undefined) {
+        value = Math.random();
+        randomRanks.set(char.avatar, value);
+      }
+      return value;
+    };
+    return [...filteredCharacters].sort((a, b) => rank(a) - rank(b));
   }
+
+  const createTimes =
+    sortKey === 'create_date'
+      ? new Map(filteredCharacters.map((char) => [char, char.create_date ? new Date(char.create_date).getTime() : 0]))
+      : undefined;
 
   return [...filteredCharacters].sort((a, b) => {
     // For non-fav sort modes, always prioritize favorited characters
@@ -170,9 +185,7 @@ export function filterAndSortCharacters(
         result = a.name.localeCompare(b.name);
         break;
       case 'create_date': {
-        const dateA = a.create_date ? new Date(a.create_date).getTime() : 0;
-        const dateB = b.create_date ? new Date(b.create_date).getTime() : 0;
-        result = dateA - dateB;
+        result = createTimes!.get(a)! - createTimes!.get(b)!;
         break;
       }
       case 'fav':

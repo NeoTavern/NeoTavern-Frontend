@@ -9,6 +9,7 @@ import { useChatSelectionStore } from '../../stores/chat-selection.store';
 import { useChatStore } from '../../stores/chat.store';
 import { useLayoutStore } from '../../stores/layout.store';
 import { usePopupStore } from '../../stores/popup.store';
+import { useSettingsStore } from '../../stores/settings.store';
 import { useWorldInfoStore } from '../../stores/world-info.store';
 import { POPUP_RESULT, POPUP_TYPE } from '../../types';
 import ChatForm from './ChatForm.vue';
@@ -21,6 +22,7 @@ const characterStore = useCharacterStore();
 const chatSelectionStore = useChatSelectionStore();
 const worldInfoStore = useWorldInfoStore();
 const popupStore = usePopupStore();
+const settingsStore = useSettingsStore();
 const { isViewportMobile } = useMobile();
 const layoutStore = useLayoutStore();
 const { t } = useStrictI18n();
@@ -72,6 +74,10 @@ async function checkAndImportCharacterBooks() {
       const bookName = character.data.character_book.name;
       const exists = worldInfoStore.bookInfos.find((b) => b.name === bookName);
       if (!exists) {
+        if (!settingsStore.settings.character.worldImportDialog) {
+          toast.info(t('worldInfo.popup.importEmbeddedSkipped', { name: bookName }));
+          continue;
+        }
         const { result } = await popupStore.show({
           title: t('worldInfo.popup.importEmbeddedTitle'),
           content: t('worldInfo.popup.importEmbeddedContent', { name: bookName }),

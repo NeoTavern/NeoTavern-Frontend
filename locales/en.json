@@ -268,7 +268,8 @@
       "deleteEntryTitle": "Confirm Entry Deletion",
       "deleteEntryContent": "Are you sure you want to delete the entry \"<b>{name}</b>\"?",
       "importEmbeddedTitle": "Import Embedded Lorebook",
-      "importEmbeddedContent": "This character has an embedded lorebook named \"{name}\". Do you want to import it into your World Info library?"
+      "importEmbeddedContent": "This character has an embedded lorebook named \"{name}\". Do you want to import it into your World Info library?",
+      "importEmbeddedSkipped": "This character has an embedded lorebook named \"{name}\". It was not imported."
     },
     "errors": {
       "loadListFailed": "Failed to load lorebooks. Make sure you are on the staging branch on SillyTavern.",
