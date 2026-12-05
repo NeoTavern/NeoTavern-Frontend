@@ -30,6 +30,8 @@ import { applyPromptRegexScripts } from './regex-scripts';
 import { WorldInfoProcessor } from './world-info';
 
 const supportedPromptRoles = new Set(['system', 'user', 'assistant']);
+/** History messages prepared and token-counted together. Past the budget cutoff at most this many are counted unused. */
+const HISTORY_TOKEN_COUNT_CHUNK = 32;
 const promptRolePriority: Record<'user' | 'assistant' | 'system', number> = {
   user: 0,
   assistant: 1,
@@ -168,6 +170,65 @@ export class PromptBuilder {
     const raw = fieldGetter(this.character) || '';
     if (!raw) return '';
     return this.macroSession!.evaluate(raw);
+  }
+
+  /** The API messages for one chat message: the user or assistant message, then its tool results. */
+  private _toApiMessages(msg: ChatMessage, processedContent: string | ApiChatContentPart[]): ApiChatMessage[] {
+    if (msg.is_user) {
+      return [{ role: 'user', content: processedContent, name: msg.name }];
+    }
+
+    // This is an assistant message. It might have text, tool calls, or both.
+    const toolInvocations = msg.extra.tool_invocations;
+    const tool_calls = toolInvocations
+      ? toolInvocations.map((inv) => ({
+          id: inv.id,
+          type: 'function' as const,
+          function: {
+            name: inv.name,
+            arguments: inv.parameters,
+          },
+          signature: inv.signature, // TODO: We should get via condition. It is gemini 3.0+ specific.
+        }))
+      : undefined;
+
+    let assistantMsg: ApiAssistantMessage;
+    const textContent = typeof processedContent === 'string' ? processedContent : null;
+
+    if (tool_calls) {
+      assistantMsg = {
+        role: 'assistant',
+        name: msg.name,
+        content: textContent,
+        tool_calls,
+      };
+      if (!assistantMsg.content) {
+        assistantMsg.content = null;
+      }
+    } else {
+      assistantMsg = {
+        role: 'assistant',
+        name: msg.name,
+        content: processedContent,
+      };
+    }
+
+    const apiMessages: ApiChatMessage[] = [];
+    // Only add assistant message if it has content or tool calls
+    if (assistantMsg.content || (assistantMsg.tool_calls && assistantMsg.tool_calls.length > 0)) {
+      apiMessages.push(assistantMsg);
+    }
+
+    for (const inv of toolInvocations ?? []) {
+      const toolMessage: ApiToolMessage = {
+        role: 'tool',
+        tool_call_id: inv.id,
+        content: inv.result,
+        name: inv.name,
+      };
+      apiMessages.push(toolMessage);
+    }
+    return apiMessages;
   }
 
   private async _buildMessageContent(
@@ -578,121 +639,76 @@ export class PromptBuilder {
       await insertMessages(msgs);
     }
 
-    for (let i = this.chatHistory.length - 1; i >= 0; i--) {
-      const msg = this.chatHistory[i];
-      if (msg.is_system) {
-        continue;
+    // Messages are prepared in chunks, newest first, so their token counts run in parallel:
+    // each uncached count is a backend round trip, and a long chat fills the budget with hundreds of messages.
+    let nextIndex = this.chatHistory.length - 1;
+    historyLoop: while (nextIndex >= 0) {
+      const chunk: { msg: ChatMessage; index: number; depth: number }[] = [];
+      while (nextIndex >= 0 && chunk.length < HISTORY_TOKEN_COUNT_CHUNK) {
+        const msg = this.chatHistory[nextIndex];
+        if (!msg.is_system) chunk.push({ msg, index: nextIndex, depth: currentDepth + chunk.length });
+        nextIndex--;
       }
 
-      const { content: processedContent, mediaTokens } = await this._buildMessageContent(msg, currentDepth);
-      if (mediaTokens > 0) this.mediaTokenCost += mediaTokens;
-
-      const toolInvocations = msg.extra.tool_invocations;
-
-      const messagesToInsert: { apiMessage: ApiChatMessage; tokens: number }[] = [];
-
-      if (msg.is_user) {
-        const apiMessage: ApiChatMessage = {
-          role: 'user',
-          content: processedContent,
-          name: msg.name,
-        };
-        const textTokens = await countTokens(processedContent, this.tokenizer);
-        messagesToInsert.push({ apiMessage, tokens: textTokens + mediaTokens });
-      } else {
-        // This is an assistant message. It might have text, tool calls, or both.
-        const tool_calls = toolInvocations
-          ? toolInvocations.map((inv) => ({
-              id: inv.id,
-              type: 'function' as const,
-              function: {
-                name: inv.name,
-                arguments: inv.parameters,
-              },
-              signature: inv.signature, // TODO: We should get via condition. It is gemini 3.0+ specific.
-            }))
-          : undefined;
-
-        let assistantMsg: ApiAssistantMessage;
-        const textContent = typeof processedContent === 'string' ? processedContent : null;
-
-        if (tool_calls) {
-          assistantMsg = {
-            role: 'assistant',
-            name: msg.name,
-            content: textContent,
-            tool_calls,
-          };
-          if (!assistantMsg.content) {
-            assistantMsg.content = null;
-          }
-        } else {
-          assistantMsg = {
-            role: 'assistant',
-            name: msg.name,
-            content: processedContent,
-          };
-        }
-
-        // Only add assistant message if it has content or tool calls
-        if (assistantMsg.content || (assistantMsg.tool_calls && assistantMsg.tool_calls.length > 0)) {
-          const textTokens = await countTokens(assistantMsg.content, this.tokenizer);
-          messagesToInsert.push({ apiMessage: assistantMsg, tokens: textTokens + mediaTokens });
-        }
-
-        if (toolInvocations) {
-          for (const inv of toolInvocations) {
-            const toolMessage: ApiToolMessage = {
-              role: 'tool',
-              tool_call_id: inv.id,
-              content: inv.result,
-              name: inv.name,
-            };
-            const toolTokens = await countTokens(toolMessage.content, this.tokenizer);
-            messagesToInsert.push({ apiMessage: toolMessage, tokens: toolTokens });
-          }
-        }
+      const prepared: { msg: ChatMessage; index: number; mediaTokens: number; apiMessages: ApiChatMessage[] }[] = [];
+      for (const { msg, index, depth } of chunk) {
+        const { content, mediaTokens } = await this._buildMessageContent(msg, depth);
+        prepared.push({ msg, index, mediaTokens, apiMessages: this._toApiMessages(msg, content) });
       }
-
-      const eventPayload = { apiMessages: messagesToInsert.map((m) => m.apiMessage) };
-      await eventEmitter.emit('prompt:history-message-processing', eventPayload, {
-        originalMessage: msg,
-        isGroupContext,
-        characters: this.characters,
-        persona: this.persona,
-        index: i,
-        chatLength: this.chatHistory.length,
-        generationId: this.generationId,
-      });
-
-      // Re-process messages after extensions have had a chance to modify them.
-      const finalMessagesToInsert = await Promise.all(
-        eventPayload.apiMessages.map(async (apiMessage) => {
-          // Find original message to reuse token count if it exists
-          const original = messagesToInsert.find((m) => m.apiMessage === apiMessage);
-          if (original) {
-            return original;
-          }
-          // Otherwise, calculate tokens for new messages added by extensions
-          const tokens = await countTokens(apiMessage.content, this.tokenizer);
-          return { apiMessage, tokens };
-        }),
+      const tokenCounts = await Promise.all(
+        prepared.map(({ apiMessages }) => Promise.all(apiMessages.map((m) => countTokens(m.content, this.tokenizer)))),
       );
 
-      // Insert the generated messages, checking budget for each one
-      const success = await insertMessages(finalMessagesToInsert);
-      if (!success) {
-        break;
-      }
+      for (const [chunkIndex, { msg, index, mediaTokens, apiMessages }] of prepared.entries()) {
+        if (mediaTokens > 0) this.mediaTokenCost += mediaTokens;
+        // Media cost belongs to the user or assistant message, which comes first; tool results follow it.
+        const messagesToInsert = apiMessages.map((apiMessage, messageIndex) => ({
+          apiMessage,
+          tokens:
+            tokenCounts[chunkIndex][messageIndex] +
+            (messageIndex === 0 && apiMessage.role !== 'tool' ? mediaTokens : 0),
+        }));
 
-      currentDepth++;
+        const eventPayload = { apiMessages: messagesToInsert.map((m) => m.apiMessage) };
+        await eventEmitter.emit('prompt:history-message-processing', eventPayload, {
+          originalMessage: msg,
+          isGroupContext,
+          characters: this.characters,
+          persona: this.persona,
+          index,
+          chatLength: this.chatHistory.length,
+          generationId: this.generationId,
+        });
 
-      // Inject depth entries for next depth
-      if (depthEntriesMap.has(currentDepth)) {
-        const msgs = depthEntriesMap.get(currentDepth)!;
-        const success = await insertMessages(msgs);
+        // Re-process messages after extensions have had a chance to modify them.
+        const finalMessagesToInsert = await Promise.all(
+          eventPayload.apiMessages.map(async (apiMessage) => {
+            // Find original message to reuse token count if it exists
+            const original = messagesToInsert.find((m) => m.apiMessage === apiMessage);
+            if (original) {
+              return original;
+            }
+            // Otherwise, calculate tokens for new messages added by extensions
+            const tokens = await countTokens(apiMessage.content, this.tokenizer);
+            return { apiMessage, tokens };
+          }),
+        );
+
+        // Insert the generated messages, checking budget for each one
+        const success = await insertMessages(finalMessagesToInsert);
         if (!success) {
-          break;
+          break historyLoop;
+        }
+
+        currentDepth++;
+
+        // Inject depth entries for next depth
+        if (depthEntriesMap.has(currentDepth)) {
+          const msgs = depthEntriesMap.get(currentDepth)!;
+          const success = await insertMessages(msgs);
+          if (!success) {
+            break historyLoop;
+          }
         }
       }
     }

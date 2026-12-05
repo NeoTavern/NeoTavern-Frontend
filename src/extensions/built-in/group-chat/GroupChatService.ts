@@ -140,10 +140,7 @@ export class GroupChatService {
   private validateMembers(meta: ReturnType<ExtensionAPI<GroupExtensionSettings>['chat']['metadata']['get']>): boolean {
     if (!meta || !meta.members) return false;
 
-    const allChars = this.api.character.getAll();
-    const validAvatars = new Set(allChars.map((c) => c.avatar));
-
-    const validMembers = meta.members.filter((avatar) => validAvatars.has(avatar));
+    const validMembers = meta.members.filter((avatar) => this.api.character.get(avatar) !== null);
 
     // Update if members were removed
     if (validMembers.length !== meta.members.length) {

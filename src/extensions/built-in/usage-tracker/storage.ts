@@ -13,6 +13,8 @@ import {
   type UsageStats,
 } from './types';
 
+type CaptureMeta = Pick<UsageCaptureEntry, 'generationId' | 'chatFile' | 'messageIndex' | 'timestamp' | 'sizeBytes'>;
+
 export class UsageStorage {
   private logsStore: LocalForage;
   private stateStore: LocalForage;
@@ -51,6 +53,56 @@ export class UsageStorage {
 
   // --- Full Request/Response Capture Management ---
 
+  /**
+   * What lookups need from each capture, by store key. Captures hold whole request and response payloads,
+   * so the store is read once per session to build this, and lookups never scan or deserialize it again.
+   */
+  private captureIndex: Promise<Map<string, CaptureMeta>> | null = null;
+
+  private getCaptureIndex(): Promise<Map<string, CaptureMeta>> {
+    this.captureIndex ??= (async () => {
+      const index = new Map<string, CaptureMeta>();
+      await this.capturesStore.iterate<UsageCaptureEntry, void>((entry, key) => {
+        index.set(key, this.captureMeta(entry));
+      });
+      return index;
+    })();
+    return this.captureIndex;
+  }
+
+  private captureMeta(entry: UsageCaptureEntry): CaptureMeta {
+    return {
+      generationId: entry.generationId,
+      chatFile: entry.chatFile,
+      messageIndex: entry.messageIndex,
+      timestamp: entry.timestamp,
+      sizeBytes: entry.sizeBytes || this.estimateSize(entry),
+    };
+  }
+
+  private async putCapture(key: string, entry: UsageCaptureEntry): Promise<void> {
+    const index = await this.getCaptureIndex();
+    await this.capturesStore.setItem(key, entry);
+    index.set(key, this.captureMeta(entry));
+  }
+
+  private async removeCaptures(keys: string[]): Promise<void> {
+    const index = await this.getCaptureIndex();
+    await Promise.all(keys.map((key) => this.capturesStore.removeItem(key)));
+    for (const key of keys) index.delete(key);
+  }
+
+  /** Loads the captures whose index entries match, sorted by the given order. */
+  private async loadCaptures(
+    match: (meta: CaptureMeta) => boolean,
+    order: (a: CaptureMeta, b: CaptureMeta) => number,
+  ): Promise<UsageCaptureEntry[]> {
+    const index = await this.getCaptureIndex();
+    const keys = [...index].filter(([, meta]) => match(meta)).sort(([, a], [, b]) => order(a, b));
+    const entries = await Promise.all(keys.map(([key]) => this.capturesStore.getItem<UsageCaptureEntry>(key)));
+    return entries.filter((entry): entry is UsageCaptureEntry => entry !== null);
+  }
+
   private captureKey(entry: Pick<UsageCaptureEntry, 'timestamp' | 'id'>): string {
     return `${entry.timestamp}_${entry.id}`;
   }
@@ -59,39 +111,25 @@ export class UsageStorage {
     return new Blob([JSON.stringify(value)]).size;
   }
 
-  private async getCaptureByGenerationId(
-    generationId: string,
-  ): Promise<{ key: string; entry: UsageCaptureEntry } | null> {
-    let found: { key: string; entry: UsageCaptureEntry } | null = null;
-    await this.capturesStore.iterate<UsageCaptureEntry, void>((value, key) => {
-      if (value.generationId === generationId) {
-        found = { key, entry: value };
-      }
-    });
-    return found;
-  }
-
   private async enforceCaptureLimit(limitBytes: number): Promise<void> {
     if (limitBytes <= 0) {
-      await this.capturesStore.clear();
+      await this.clearCaptures();
       return;
     }
 
-    const entries: Array<{ key: string; entry: UsageCaptureEntry }> = [];
+    const index = await this.getCaptureIndex();
     let totalSize = 0;
+    for (const meta of index.values()) totalSize += meta.sizeBytes;
+    if (totalSize <= limitBytes) return;
 
-    await this.capturesStore.iterate<UsageCaptureEntry, void>((entry, key) => {
-      entries.push({ key, entry });
-      totalSize += entry.sizeBytes || this.estimateSize(entry);
-    });
-
-    entries.sort((a, b) => a.entry.timestamp - b.entry.timestamp);
-
-    for (const item of entries) {
+    const oldestFirst = [...index].sort(([, a], [, b]) => a.timestamp - b.timestamp);
+    const keysToRemove: string[] = [];
+    for (const [key, meta] of oldestFirst) {
       if (totalSize <= limitBytes) break;
-      await this.capturesStore.removeItem(item.key);
-      totalSize -= item.entry.sizeBytes || this.estimateSize(item.entry);
+      keysToRemove.push(key);
+      totalSize -= meta.sizeBytes;
     }
+    await this.removeCaptures(keysToRemove);
   }
 
   async addCapture(
@@ -106,7 +144,7 @@ export class UsageStorage {
       sizeBytes: 0,
     };
     capture.sizeBytes = this.estimateSize(capture);
-    await this.capturesStore.setItem(this.captureKey(capture), capture);
+    await this.putCapture(this.captureKey(capture), capture);
     await this.enforceCaptureLimit(limitBytes);
     return capture;
   }
@@ -116,81 +154,86 @@ export class UsageStorage {
     updates: Partial<Pick<UsageCaptureEntry, 'response' | 'responseText' | 'status'>>,
     limitBytes: number,
   ): Promise<UsageCaptureEntry | null> {
-    const found = await this.getCaptureByGenerationId(generationId);
-    if (!found) return null;
+    const index = await this.getCaptureIndex();
+    // The last match wins, as the full scan this replaces did.
+    const key = [...index].findLast(([, meta]) => meta.generationId === generationId)?.[0];
+    if (!key) return null;
+    const existing = await this.capturesStore.getItem<UsageCaptureEntry>(key);
+    if (!existing) return null;
 
     const entry: UsageCaptureEntry = {
-      ...found.entry,
+      ...existing,
       ...updates,
     };
     entry.sizeBytes = this.estimateSize(entry);
-    await this.capturesStore.setItem(found.key, entry);
+    await this.putCapture(key, entry);
     await this.enforceCaptureLimit(limitBytes);
     return entry;
   }
 
   async getCaptures(page = 1, pageSize = 20): Promise<{ items: UsageCaptureEntry[]; total: number }> {
-    const entries: UsageCaptureEntry[] = [];
-    await this.capturesStore.iterate<UsageCaptureEntry, void>((entry) => {
-      entries.push(entry);
-    });
-
-    entries.sort((a, b) => b.timestamp - a.timestamp);
-    const total = entries.length;
+    const index = await this.getCaptureIndex();
+    const newestFirst = [...index].sort(([, a], [, b]) => b.timestamp - a.timestamp);
     const startIdx = (page - 1) * pageSize;
-    return { items: entries.slice(startIdx, startIdx + pageSize), total };
+    const pageKeys = newestFirst.slice(startIdx, startIdx + pageSize).map(([key]) => key);
+    const items = await Promise.all(pageKeys.map((key) => this.capturesStore.getItem<UsageCaptureEntry>(key)));
+    return { items: items.filter((item): item is UsageCaptureEntry => item !== null), total: index.size };
+  }
+
+  private matchesMessage(meta: CaptureMeta, chatFile: string | undefined, messageIndex: number): boolean {
+    return meta.messageIndex === messageIndex && (!chatFile || meta.chatFile === chatFile);
+  }
+
+  async hasCapturesForMessage(chatFile: string | undefined, messageIndex: number): Promise<boolean> {
+    const index = await this.getCaptureIndex();
+    for (const meta of index.values()) {
+      if (this.matchesMessage(meta, chatFile, messageIndex)) return true;
+    }
+    return false;
   }
 
   async getCapturesForMessage(chatFile: string | undefined, messageIndex: number): Promise<UsageCaptureEntry[]> {
-    const entries: UsageCaptureEntry[] = [];
-    await this.capturesStore.iterate<UsageCaptureEntry, void>((entry) => {
-      if (entry.messageIndex !== messageIndex) return;
-      if (chatFile && entry.chatFile !== chatFile) return;
-      entries.push(entry);
-    });
-    return entries.sort((a, b) => b.timestamp - a.timestamp);
+    return this.loadCaptures(
+      (meta) => this.matchesMessage(meta, chatFile, messageIndex),
+      (a, b) => b.timestamp - a.timestamp,
+    );
   }
 
   async getCapturesForChat(chatFile: string): Promise<UsageCaptureEntry[]> {
-    const entries: UsageCaptureEntry[] = [];
-    await this.capturesStore.iterate<UsageCaptureEntry, void>((entry) => {
-      if (entry.chatFile === chatFile) entries.push(entry);
-    });
+    const entries = await this.loadCaptures(
+      (meta) => meta.chatFile === chatFile,
+      (a, b) => a.timestamp - b.timestamp,
+    );
     return entries.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
   }
 
   async deleteCapturesForChat(chatFile: string | undefined): Promise<void> {
-    const keys: string[] = [];
-    await this.capturesStore.iterate<UsageCaptureEntry, void>((entry, key) => {
-      if (chatFile ? entry.chatFile === chatFile : !entry.chatFile) {
-        keys.push(key);
-      }
-    });
-
-    await Promise.all(keys.map((key) => this.capturesStore.removeItem(key)));
+    const index = await this.getCaptureIndex();
+    const keys = [...index]
+      .filter(([, meta]) => (chatFile ? meta.chatFile === chatFile : !meta.chatFile))
+      .map(([key]) => key);
+    await this.removeCaptures(keys);
   }
 
   async handleDeletedMessages(chatFile: string | undefined, deletedIndices: number[]): Promise<void> {
     const uniqueDeletedIndices = [...new Set(deletedIndices)].sort((a, b) => a - b);
     if (uniqueDeletedIndices.length === 0) return;
 
-    const keysToRemove: string[] = [];
     const firstDeletedIndex = uniqueDeletedIndices[0];
-
-    await this.capturesStore.iterate<UsageCaptureEntry, void>((entry, key) => {
-      if (chatFile ? entry.chatFile !== chatFile : entry.chatFile) return;
-      if (entry.messageIndex === undefined) return;
-
-      if (entry.messageIndex >= firstDeletedIndex) {
-        keysToRemove.push(key);
-      }
-    });
-
-    await Promise.all(keysToRemove.map((key) => this.capturesStore.removeItem(key)));
+    const index = await this.getCaptureIndex();
+    const keysToRemove = [...index]
+      .filter(([, meta]) => {
+        if (chatFile ? meta.chatFile !== chatFile : meta.chatFile) return false;
+        return meta.messageIndex !== undefined && meta.messageIndex >= firstDeletedIndex;
+      })
+      .map(([key]) => key);
+    await this.removeCaptures(keysToRemove);
   }
 
   async clearCaptures(): Promise<void> {
+    const index = await this.getCaptureIndex();
     await this.capturesStore.clear();
+    index.clear();
   }
 
   // --- Logs Management ---

@@ -554,7 +554,7 @@ export function activate(api: TrackerExtensionAPI) {
 
   const manager = new TrackerManager(api);
   const trackerService: TrackerService = {
-    getLatestStoryTime: () => getLatestTrackerStoryTime(manager.getSettings(), api.chat.getHistory()),
+    getLatestStoryTime: () => getLatestTrackerStoryTime(manager.getSettings(), api.chat.readHistory()),
     getLatestTrackerValue: (schemaName, path) => manager.getLatestTrackerValue(schemaName, path),
   };
   api.extensions.registerService('core.tracker', trackerService);

@@ -136,7 +136,10 @@ function getTrackerDataFromMessage(message: ChatMessage, schemaName: string): Tr
   return trackers?.[schemaName];
 }
 
-export function getLatestTrackerStoryTime(settings: TrackerSettings, history: ChatMessage[]): TrackerStoryTime | null {
+export function getLatestTrackerStoryTime(
+  settings: TrackerSettings,
+  history: readonly ChatMessage[],
+): TrackerStoryTime | null {
   const presets = settings.schemaPresets ?? [];
 
   for (let messageIndex = history.length - 1; messageIndex >= 0; messageIndex--) {

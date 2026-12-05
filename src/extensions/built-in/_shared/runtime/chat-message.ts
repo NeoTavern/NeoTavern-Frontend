@@ -4,7 +4,11 @@ export function isFinishedAssistantMessage(message: ChatMessage | null): message
   return Boolean(message && !message.is_user && !message.is_system && message.gen_finished);
 }
 
-export function findChatMessageIndex(history: ChatMessage[], message: ChatMessage, generationId?: string): number {
+export function findChatMessageIndex(
+  history: readonly ChatMessage[],
+  message: ChatMessage,
+  generationId?: string,
+): number {
   if (generationId) {
     for (let index = history.length - 1; index >= 0; index--) {
       const candidate = history[index];

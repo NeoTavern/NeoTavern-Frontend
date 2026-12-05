@@ -173,7 +173,7 @@ export function activate(api: ExtensionAPI<ExtensionSettings, ChatMemoryMetadata
 
   const updateAllMessages = () => {
     const settings = api.settings.get();
-    const history = api.chat.getHistory();
+    const history = api.chat.readHistory();
 
     const messageElements = document.querySelectorAll('.message');
     messageElements.forEach((el) => {

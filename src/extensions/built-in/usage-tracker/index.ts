@@ -54,16 +54,16 @@ function getActiveChatFile(api: ExtensionAPI<UsageTrackerSettings>): string | un
 }
 
 function getMessageTarget(api: ExtensionAPI<UsageTrackerSettings>, mode: GenerationMode) {
-  const history = api.chat.getHistory();
+  const length = api.chat.getLength();
   if (mode === GenerationMode.CONTINUE) {
-    return { messageIndex: history.length - 1 };
+    return { messageIndex: length - 1 };
   }
 
   if (mode === GenerationMode.ADD_SWIPE) {
-    return { messageIndex: history.length - 1 };
+    return { messageIndex: length - 1 };
   }
 
-  return { messageIndex: history.length };
+  return { messageIndex: length };
 }
 
 async function showCapturesPopup(
@@ -108,8 +108,7 @@ export function activate(api: ExtensionAPI<UsageTrackerSettings>) {
     props: {
       title: api.i18n.t('extensionsBuiltin.usageTracker.viewFullRequestResponse'),
       capturesVersion,
-      hasCaptures: async (messageIndex: number) =>
-        (await storage.getCapturesForMessage(getActiveChatFile(api), messageIndex)).length > 0,
+      hasCaptures: async (messageIndex: number) => storage.hasCapturesForMessage(getActiveChatFile(api), messageIndex),
       onOpen: async (messageIndex: number) => {
         const captures = await storage.getCapturesForMessage(getActiveChatFile(api), messageIndex);
         await showCapturesPopup(api, captures);

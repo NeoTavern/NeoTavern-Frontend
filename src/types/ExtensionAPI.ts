@@ -420,6 +420,11 @@ export interface ExtensionAPI<
       options?: { triggerGeneration?: boolean; generationId?: string },
     ) => Promise<void>;
     getHistory: () => TypedChatMessage<TMessageExtra>[];
+    /**
+     * Returns the live history without copying it, as a read-only view: use it to scan or look up messages,
+     * and the other chat methods to change them. Reading it inside a computed or render tracks the messages read.
+     */
+    readHistory: () => readonly TypedChatMessage<TMessageExtra>[];
     /** Returns the number of messages without copying the history. */
     getLength: () => number;
     /** Returns a copy of one message without copying the whole history. */

@@ -753,6 +753,72 @@ describe('PromptBuilder', () => {
     expect(descMsg?.content).toContain('I am Char2 too.');
   });
 
+  it('keeps budget cutoff, depth entries and per-message events exact across token count chunks', async () => {
+    (WorldInfoProcessor as unknown as ReturnType<typeof vi.fn>).mockImplementation(function () {
+      return {
+        process: vi.fn().mockResolvedValue({
+          worldInfoBefore: '',
+          worldInfoAfter: '',
+          anBefore: [],
+          anAfter: [],
+          emBefore: [],
+          emAfter: [],
+          depthEntries: [{ depth: 40, role: 'system', entries: ['D40'] }],
+          outletEntries: {},
+          triggeredEntries: {},
+        }),
+      };
+    });
+    // 80 messages of 10 tokens each; message 70 is a system message and is skipped.
+    const history: ChatMessage[] = Array.from({ length: 80 }, (_, i) => ({
+      name: i % 2 === 0 ? 'User' : 'Char1',
+      mes: `m${i}`.padEnd(10, 'x'),
+      is_user: i % 2 === 0,
+      is_system: i === 70,
+      send_date: String(i),
+      original_avatar: 'avatar',
+      swipes: [],
+      swipe_info: [],
+      swipe_id: 0,
+      extra: {},
+    }));
+
+    const builder = new PromptBuilder({
+      characters: [mockCharacter],
+      chatHistory: history,
+      // History budget: 505 - 50 = 455 tokens, room for 45 messages and the 3-token depth entry.
+      samplerSettings: {
+        ...mockSamplerSettings,
+        max_context: 505,
+        prompts: [
+          { identifier: 'chatHistory', name: 'Hist', role: 'system', content: '', marker: true, enabled: true },
+        ],
+      },
+      persona: mockPersona,
+      tokenizer: mockTokenizer,
+      chatMetadata: mockMetadata,
+      worldInfo: mockWorldInfoSettings,
+      books: [],
+      generationId: 'gen_chunks',
+      mediaContext: mockMediaContext,
+      structuredResponse: undefined,
+    });
+
+    const messages = await builder.build();
+
+    const name = (i: number) => `m${i}`.padEnd(10, 'x');
+    const kept = [34, 35, 36, 37, 38, 'D40', ...Array.from({ length: 41 }, (_, k) => 39 + k).filter((i) => i !== 70)];
+    expect(messages.map((m) => m.content)).toEqual(kept.map((k) => (typeof k === 'number' ? name(k) : k)));
+
+    // Messages are processed newest first, one event each, up to the one that no longer fits (33).
+    const processedIndices = vi
+      .mocked(eventEmitter.emit)
+      .mock.calls.filter(([event]) => event === 'prompt:history-message-processing')
+      .map((call) => (call[2] as { index: number }).index);
+    const expectedIndices = Array.from({ length: 47 }, (_, k) => 79 - k).filter((i) => i !== 70);
+    expect(processedIndices).toEqual(expectedIndices);
+  });
+
   it('inserts World Info entries at specific depth', async () => {
     (WorldInfoProcessor as unknown as ReturnType<typeof vi.fn>).mockImplementation(function () {
       return {

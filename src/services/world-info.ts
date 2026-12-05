@@ -19,6 +19,8 @@ import { macroService, type MacroEvaluationSession } from './macro-service';
 const DEFAULT_DEPTH = 4;
 const DEFAULT_WEIGHT = 100;
 const MAX_SCAN_DEPTH = 100;
+/** World Info candidates token-counted together. Past the budget at most this many are counted unused. */
+const BUDGET_TOKEN_COUNT_CHUNK = 32;
 
 function worldInfoRoleToMessageRole(role: unknown, context: string): 'system' | 'user' | 'assistant' {
   switch (validateWorldInfoRole(role, context)) {
@@ -704,16 +706,27 @@ export class WorldInfoProcessor {
       let newContentForRecursion = '';
       let currentUsedBudget = 0;
 
-      for (const entry of groupFilteredCandidates) {
+      // Budget tokens are counted a chunk of candidates at a time, in parallel:
+      // each uncached count is a backend round trip.
+      const budgetTokens = new Map<ProcessingEntry, number>();
+
+      for (const [candidateIndex, entry] of groupFilteredCandidates.entries()) {
         if (tokenBudgetOverflowed && !entry.ignoreBudget) continue;
 
         const roll = Math.random() * 100;
         if (entry.useProbability && roll > entry.probability) continue;
 
         const substitutedContent = this.evaluateEntryContent(entry);
-
-        const contentForBudget = `\n${substitutedContent}`;
-        const tokens = await this.tokenizer.getTokenCount(contentForBudget);
+        if (!budgetTokens.has(entry)) {
+          const chunk = groupFilteredCandidates
+            .slice(candidateIndex, candidateIndex + BUDGET_TOKEN_COUNT_CHUNK)
+            .filter((candidate) => !budgetTokens.has(candidate) && !(tokenBudgetOverflowed && !candidate.ignoreBudget));
+          const counts = await Promise.all(
+            chunk.map((candidate) => this.tokenizer.getTokenCount(`\n${this.evaluateEntryContent(candidate)}`)),
+          );
+          chunk.forEach((candidate, i) => budgetTokens.set(candidate, counts[i]));
+        }
+        const tokens = budgetTokens.get(entry)!;
 
         if (!entry.ignoreBudget && currentUsedBudget + tokens > budget) {
           tokenBudgetOverflowed = true;

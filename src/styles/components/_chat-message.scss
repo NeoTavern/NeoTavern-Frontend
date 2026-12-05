@@ -5,6 +5,16 @@
   position: relative;
   transition: background-color var(--animation-duration);
   border-radius: var(--base-border-radius);
+  // Skip layout and paint of offscreen messages: a streamed reply repaints the chat on every chunk.
+  // The newest messages always render: the view sits at the bottom, and estimated heights there would
+  // move it off the bottom when the real heights arrive. Older ones keep their real height once rendered.
+  // Paint containment clips overflow, so popups for a message must mount outside it (in body).
+  &:not(:nth-last-child(-n + 20)) {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 300px;
+    // The list is a fixed-height flex column: without this, skipped messages shrink below their size.
+    flex-shrink: 0;
+  }
 
   img {
     width: 100%;

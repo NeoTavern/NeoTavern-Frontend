@@ -161,7 +161,7 @@ class RoadwayManager {
   }
 
   public async dismissPendingChoices(): Promise<void> {
-    const history = this.api.chat.getHistory();
+    const history = this.api.chat.readHistory();
     const updates = history.map(async (message, index) => {
       const roadwayExtra = message.extra['core.roadway'];
       const isGeneratingChoices = roadwayExtra?.isGeneratingChoices || this.choiceGenAbortControllers.has(index);
@@ -230,8 +230,18 @@ class RoadwayManager {
     this.unmountAllUi();
     if (!this.getSettings().enabled) return;
 
-    const messages = this.api.chat.getHistory();
-    messages.forEach((message, index) => this.injectUiForMessage(index, message));
+    // Scan the live history; injectUiForMessage copies only the messages it mounts UI for.
+    const messages = this.api.chat.readHistory();
+    messages.forEach((message, index) => {
+      const roadwayExtra = message.extra['core.roadway'];
+      if (
+        roadwayExtra &&
+        !roadwayExtra.choiceMade &&
+        (roadwayExtra.choices?.length || roadwayExtra.isGeneratingChoices)
+      ) {
+        this.injectUiForMessage(index);
+      }
+    });
     this.injectChatFormUi();
   }
 

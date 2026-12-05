@@ -1,5 +1,5 @@
 import { cloneDeep } from 'lodash-es';
-import { createVNode, nextTick, render, type App, type Component } from 'vue';
+import { createVNode, nextTick, readonly, render, type App, type Component } from 'vue';
 import { CustomPromptPostProcessing, default_avatar, default_user_avatar } from '../constants';
 import type {
   ApiChatMessage,
@@ -169,6 +169,11 @@ export function createExtensionApi(extensionId: string): ExtensionAPI {
         const store = useChatStore();
         if (!store.activeChat) throw new Error('No active chat.');
         return deepClone(store.activeChat.messages);
+      },
+      readHistory: () => {
+        const store = useChatStore();
+        if (!store.activeChat) throw new Error('No active chat.');
+        return readonly(store.activeChat.messages) as readonly ChatMessage[];
       },
       getLength: () => {
         const store = useChatStore();

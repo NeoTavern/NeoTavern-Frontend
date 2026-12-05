@@ -53,7 +53,7 @@ export function activate(
   };
 
   const getMessageIndex = (message: ChatMessage, generationId?: string): number =>
-    findChatMessageIndex(api.chat.getHistory(), message, generationId);
+    findChatMessageIndex(api.chat.readHistory(), message, generationId);
 
   api.ui.registerMessageButton({
     id: 'chat-translation.translate',

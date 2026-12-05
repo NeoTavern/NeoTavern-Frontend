@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, toRaw, type ComputedRef } from 'vue';
 import type { WorldInfoBook, WorldInfoEntry } from '../types';
 import { useLayoutStore } from './layout.store';
 import { useSettingsStore } from './settings.store';
@@ -61,7 +61,20 @@ export const useWorldInfoUiStore = defineStore('world-info-ui', () => {
     layoutStore.autoCloseSidebarsOnMobile();
   }
 
-  function filteredAndSortedEntries(filename: string): WorldInfoEntry[] {
+  // Lowercased search text per entry. Updates replace the entry object, so an edited entry gets new text.
+  const entrySearchTexts = new WeakMap<WorldInfoEntry, string>();
+  function entrySearchText(entry: WorldInfoEntry): string {
+    const raw = toRaw(entry);
+    let text = entrySearchTexts.get(raw);
+    if (text === undefined) {
+      // NUL between fields: a search term never matches across two of them.
+      text = [entry.comment, entry.key.join(','), entry.content, String(entry.uid)].join('\0').toLowerCase();
+      entrySearchTexts.set(raw, text);
+    }
+    return text;
+  }
+
+  function computeFilteredAndSortedEntries(filename: string): WorldInfoEntry[] {
     const book = worldInfoStore.worldInfoCache[filename];
     if (!book) return [];
 
@@ -69,13 +82,7 @@ export const useWorldInfoUiStore = defineStore('world-info-ui', () => {
 
     if (browserSearchTerm.value) {
       const lowerSearch = browserSearchTerm.value.toLowerCase();
-      entries = entries.filter(
-        (entry) =>
-          entry.comment.toLowerCase().includes(lowerSearch) ||
-          entry.key.join(',').toLowerCase().includes(lowerSearch) ||
-          entry.content.toLowerCase().includes(lowerSearch) ||
-          String(entry.uid).includes(lowerSearch),
-      );
+      entries = entries.filter((entry) => entrySearchText(entry).includes(lowerSearch));
     }
 
     const [field, direction] = sortOrder.value.split(':');
@@ -91,6 +98,18 @@ export const useWorldInfoUiStore = defineStore('world-info-ui', () => {
     });
 
     return entries;
+  }
+
+  // One computed per book: the drawer asks for every book on each render, and an edit or a keystroke
+  // should refilter only the books it changes.
+  const filteredEntriesByBook = new Map<string, ComputedRef<WorldInfoEntry[]>>();
+  function filteredAndSortedEntries(filename: string): WorldInfoEntry[] {
+    let entries = filteredEntriesByBook.get(filename);
+    if (!entries) {
+      entries = computed(() => computeFilteredAndSortedEntries(filename));
+      filteredEntriesByBook.set(filename, entries);
+    }
+    return entries.value;
   }
 
   return {
