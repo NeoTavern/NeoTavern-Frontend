@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, toRaw, watch } from 'vue';
 import { type ChatExportRequest } from '../api/chat';
 import { ApiTokenizer } from '../api/tokenizer';
 import { useAutoSave } from '../composables/useAutoSave';
@@ -69,7 +69,8 @@ export const useChatStore = defineStore('chat', () => {
   async function persistChat(chatContext: ChatStoreState, chatFile: string) {
     uiStore.isChatSaving = true;
     try {
-      const chatToSave: FullChat = [{ chat_metadata: chatContext.metadata }, ...chatContext.messages];
+      // Raw objects: serializing a long chat through the reactive proxies takes most of the save.
+      const chatToSave: FullChat = [{ chat_metadata: toRaw(chatContext.metadata) }, ...toRaw(chatContext.messages)];
 
       await chatService.save(chatFile, chatToSave);
       await promptStore.saveItemizedPrompts(chatFile);

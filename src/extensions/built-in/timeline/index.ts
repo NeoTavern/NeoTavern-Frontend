@@ -454,9 +454,10 @@ class TimelineManager {
     chatLength: number,
     generationId: string,
   ): Promise<void> {
+    // Runs for every history message: check the cheap conditions before cloning the settings.
+    if (index !== chatLength - 1 || this.injectedGenerationIds.has(generationId)) return;
     const settings = this.getSettings();
     if (!settings.enabled || generationId.startsWith('timeline-')) return;
-    if (index !== chatLength - 1 || this.injectedGenerationIds.has(generationId)) return;
 
     const currentStoryTime = await this.getCurrentStoryTime();
     if (!currentStoryTime) return;

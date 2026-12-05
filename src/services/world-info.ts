@@ -1,3 +1,4 @@
+import { toRaw } from 'vue';
 import { WorldInfoLogic, WorldInfoPosition, WorldInfoRole } from '../constants';
 import type {
   Character,
@@ -545,8 +546,9 @@ export class WorldInfoProcessor {
       budget = this.settings.budgetCap;
     }
 
+    // Copy from the raw entries: copying thousands of them through reactive proxies is slow.
     const allEntries: ProcessingEntry[] = this.books.flatMap((book) =>
-      book.entries.map((entry) => ({
+      toRaw(book).entries.map((entry) => ({
         ...entry,
         role: validateWorldInfoRole(entry.role, `World Info entry ${book.name}/${entry.uid}`),
         world: book.name,

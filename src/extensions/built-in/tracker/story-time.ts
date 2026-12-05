@@ -140,26 +140,27 @@ export function getLatestTrackerStoryTime(
   settings: TrackerSettings,
   history: readonly ChatMessage[],
 ): TrackerStoryTime | null {
-  const presets = settings.schemaPresets ?? [];
+  // Parse each preset's schema once, not once per message walked back through.
+  const presets = (settings.schemaPresets ?? []).flatMap((preset) => {
+    let schema: unknown;
+    try {
+      schema = JSON.parse(preset.schema);
+    } catch {
+      return [];
+    }
+    const schemaInfo = getStoryTimeSchemaInfo(schema);
+    const datetimePath = schemaInfo.datetimePath;
+    return datetimePath ? [{ preset, schemaInfo, datetimePath }] : [];
+  });
 
   for (let messageIndex = history.length - 1; messageIndex >= 0; messageIndex--) {
     const message = history[messageIndex];
 
-    for (const preset of presets) {
-      let schema: unknown;
-      try {
-        schema = JSON.parse(preset.schema);
-      } catch {
-        continue;
-      }
-
-      const schemaInfo = getStoryTimeSchemaInfo(schema);
-      if (!schemaInfo.datetimePath) continue;
-
+    for (const { preset, schemaInfo, datetimePath } of presets) {
       const tracker = getTrackerDataFromMessage(message, preset.name);
       if (tracker?.status !== 'success' || !tracker.trackerJson) continue;
 
-      const rawDatetime = getPathValue(tracker.trackerJson, schemaInfo.datetimePath);
+      const rawDatetime = getPathValue(tracker.trackerJson, datetimePath);
       if (typeof rawDatetime !== 'string' || rawDatetime.trim().length === 0) continue;
 
       const rawDisplay = schemaInfo.displayPath ? getPathValue(tracker.trackerJson, schemaInfo.displayPath) : undefined;

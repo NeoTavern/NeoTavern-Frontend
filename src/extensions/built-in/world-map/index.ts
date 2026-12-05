@@ -1239,9 +1239,10 @@ class WorldMapManager {
   }
 
   public injectContext(apiMessages: ApiChatMessage[], index: number, chatLength: number, generationId: string): void {
+    // Runs for every history message: check the cheap conditions before cloning the settings.
+    if (index !== chatLength - 1 || this.injectedContextGenerationIds.has(generationId)) return;
     const settings = this.getSettings();
     if (!settings.enabled || generationId.startsWith('world-map-')) return;
-    if (index !== chatLength - 1 || this.injectedContextGenerationIds.has(generationId)) return;
 
     const map = this.getMap();
     if (!map) return;
