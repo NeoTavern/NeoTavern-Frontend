@@ -2060,6 +2060,11 @@ export interface MessageSchema {
       network: string;
       corsProxy: string;
       corsProxyHint: string;
+      browserFetching: string;
+      browserFetchingHint: string;
+      browserInstall: string;
+      browserInstalling: string;
+      browserInstalled: string;
       webSearch: string;
       maxResults: string;
       maxResultsHint: string;

@@ -19,7 +19,9 @@ export async function fetchHtml(url: string, proxy?: string): Promise<string> {
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to fetch URL: ${response.status} ${response.statusText}`);
+      // The proxy explains a blocked site in a JSON error body.
+      const body = await response.json().catch(() => null);
+      throw new Error(`Failed to fetch URL: ${body?.error ?? `${response.status} ${response.statusText}`}`);
     }
 
     return await response.text();
